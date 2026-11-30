@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-full}"
 ALL=(00_before_you_start 01_pytorch_as_is 02_ray_train_distributed 03_ray_tune_with_ray_train
-     04_run_as_anyscale_jobs)
+     04_run_as_anyscale_jobs 05_scripts_on_gpu_workers)
 SMOKE=(01_pytorch_as_is 02_ray_train_distributed 03_ray_tune_with_ray_train)
 
 execute() {  # $1 stem, $2 output dir ("" = in place)

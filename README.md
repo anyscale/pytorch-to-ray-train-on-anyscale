@@ -1,7 +1,7 @@
 # PyTorch to Ray Train on Anyscale
 
 A hands-on path for an engineer who has PyTorch training code and has never used Ray or
-Anyscale. Five notebooks take one training loop from a single GPU to distributed training
+Anyscale. Six notebooks take one training loop from a single GPU to distributed training
 with Ray Train, a hyperparameter sweep with Ray Tune, and unattended Anyscale Jobs. Every
 notebook links the public docs, templates, and courses that go deeper.
 
@@ -19,6 +19,10 @@ once the shape is familiar; the section "Bring your own training script" below s
 3. Open notebook 04 and submit the `src/` scripts as Anyscale Jobs, first from the workspace
    and then from your laptop.
 
+Short on time, or have a script you want on a GPU today? Start with notebook 05. It runs an
+unchanged PyTorch script on a GPU worker with `ray job submit --entrypoint-num-gpus 1`, then
+shows the same model on Ray Train, and when to make that move.
+
 Every notebook and script reads its configuration from environment variables with defaults
 that fit a workspace with GPU workers. The full list, with defaults, is in "Configuration"
 below and at the top of `src/settings.py`.
@@ -32,6 +36,7 @@ below and at the top of `src/settings.py`.
 | `02_ray_train_distributed` | Converting to Ray Train v2: prepare model and data, report checkpoints, scale across nodes, recover from a worker failure, resume a run | 20 | 2 to 4 |
 | `03_ray_tune_with_ray_train` | Sweeping hyperparameters over the distributed trainer: driver functions, resource math, early stopping, loading the best checkpoint | 20 | 4 |
 | `04_run_as_anyscale_jobs` | Submitting the scripts as jobs from a workspace and a laptop, durable outputs, and triaging a job that never got a cluster | 30 | 2 to 4 |
+| `05_scripts_on_gpu_workers` | Running an unchanged script on a GPU worker from a workspace, queuing several runs for GPUs, then the same model on Ray Train, and when a plain script stops being enough | 15 | 1 to 2 |
 
 This repo does not ship separate notebooks for Ray Data ingestion or experiment tracking.
 Both were considered and built once, then cut: they are one-page variants of
@@ -61,17 +66,21 @@ table below is a summary; `src/settings.py` is the source of truth, including ho
 `src/train_ray_train.py` and `src/tune_ray_train.py` read a few more variables of their own
 (`RUN_NAME`, `NUM_SAMPLES`, `MAX_CONCURRENT_TRIALS`, `EXPERIMENT_NAME`,
 `RAY_TRAIN_WORKER_GROUP_START_TIMEOUT_S`), documented in each script's own docstring and in
-the job configs under `jobs/` that set them.
+the job configs under `jobs/` that set them. Notebook 03 reads `GPU_BUDGET` (default `4`),
+the most GPUs its sweep may hold at once; set it to your cloud's GPU cap.
 
 ## Repository layout
 
 ```
-notebooks/       the five notebooks in the journey above, run top to bottom in a workspace
+notebooks/       the six notebooks in the journey above, run top to bottom in a workspace
+scripts/          train_plain.py, a plain PyTorch script with no Ray code (notebook 05)
 src/              settings.py (env-driven config), model.py, data.py, and the three stage
-                  scripts: train_torch.py, train_ray_train.py, tune_ray_train.py
-jobs/             job configs (job_01_pytorch.yaml, job_02_ray_train.yaml, job_03_tune.yaml),
-                  the compute config this repo was validated on, a Kubernetes compute config
-                  template, and a workspace example
+                  scripts: train_torch.py, train_ray_train.py, tune_ray_train.py, plus
+                  multicamera_ray_data.py (camera and lidar rows through Ray Data)
+jobs/             job configs (job_01_pytorch.yaml, job_02_ray_train.yaml, job_03_tune.yaml,
+                  job_05_multicamera.yaml), the compute configs this repo was validated on
+                  (compute_config.aws.yaml, compute_config.multicam.aws.yaml), a Kubernetes
+                  compute config template, and a workspace example
 tests/            unit tests (test_settings.py, test_model_data.py, test_tune_ray_train.py),
                   job and notebook runners (run_jobs.sh, run_notebooks.sh), and check_links.py
 docs/             ray-train-v1-to-v2.md (what changed between Ray Train API versions) and
@@ -118,6 +127,60 @@ learning rate implied by `GLOBAL_BATCH_SIZE // world_size`, data that must not b
 fresh on every node (`src/data.py`'s file lock is the minimum version of this), and
 checkpoints that need optimizer and scheduler state, which `train_ray_train.py` already
 saves and restores.
+
+## Multi-camera and lidar data with Ray Data
+
+`src/multicamera_ray_data.py` is the same Ray Train loop fed by Ray Data, shaped like
+perception training data: one row per timestamp holding five camera JPEGs and a lidar sweep.
+
+- **Read** Parquet straight from object storage or a shared volume, with no copy to local disk.
+- **Decode and augment** on CPU worker nodes with `map_batches`, in parallel with training.
+- **Train** on GPU worker nodes. Each Ray Train worker reads its own shard with
+  `ray.train.get_dataset_shard("train").iter_torch_batches(...)`.
+- **Resume** from the latest checkpoint after a failure or a job retry.
+
+It writes a small synthetic dataset first (tinted noise per class, so the loss drops), then
+trains. Point `DATA_PATH` at your own Parquet of JPEG bytes to skip that step.
+
+```
+anyscale compute-config create -f jobs/compute_config.multicam.aws.yaml -n multicam-dev
+anyscale job submit -f jobs/job_05_multicamera.yaml --working-dir . --wait
+```
+
+The compute config puts no work on the head node (`resources: {CPU: 0}`): it keeps the
+driver and dashboard, CPU nodes decode, GPU nodes train. Copy its shape for your cloud.
+
+Validated on 26 Nov 2026 with Ray 2.58 on AWS: 4,000 rows at 640x360 per camera, two A10G
+Ray Train workers, loss from 0.25 to 0.0001 in three epochs, about 170 timestamps a second
+per worker once warm, and a checkpoint per epoch in artifact storage.
+
+Further reading: [Ray Train data loading](https://docs.ray.io/en/latest/train/user-guides/data-loading-preprocessing.html),
+[fault tolerance](https://docs.ray.io/en/latest/train/user-guides/fault-tolerance.html), and
+[VLA fine-tuning on multi-camera video](https://github.com/anyscale/ai-infra-cookbook/tree/main/vla_fine_tuning).
+
+## Let your coding agent help
+
+Anyscale's [agent skills](https://docs.anyscale.com/agent-skills) teach Claude Code, Cursor,
+Codex and Copilot how to write and run Ray on Anyscale:
+
+```
+pip install -U anyscale
+anyscale login
+anyscale skills install --platform claude-code
+```
+
+Prompts to start with:
+
+| Skill | Try asking |
+|---|---|
+| `/anyscale-platform-ask` | Should my multi-camera loader use Ray Data or a torch DataLoader? |
+| `/anyscale-platform-inspect` | Why did this job fail? (paste the job URL) |
+| `/anyscale-platform-fix` | My job ran out of memory on the GPU workers. Fix it and rerun. |
+| `/anyscale-workload-ray-train` | Convert my training script to Ray Train with 4 GPUs and a checkpoint every epoch |
+| `/anyscale-workload-ray-data` | Run my detector over a million frames as an offline eval |
+| `/anyscale-platform-run` | Submit src/train.py as an Anyscale Job with my workspace's image |
+
+`ask` and `inspect` only read. `run` and `fix` launch workloads, which use GPU time.
 
 ## Running on a Kubernetes-backed cloud
 
