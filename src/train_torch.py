@@ -43,6 +43,25 @@ def train_one_epoch(model, data_loader, criterion, optimizer, device) -> float:
 
 
 def save_checkpoint_and_metrics(model, metrics: dict, output_dir: str) -> None:
+    if "://" in output_dir:  # cloud storage (s3://, gs://, abfss://): plain open() can't write there
+        import io
+
+        import pyarrow.fs
+
+        fs, root = pyarrow.fs.FileSystem.from_uri(output_dir)
+        fs.create_dir(root, recursive=True)
+        csv_path = f"{root}/metrics.csv"
+        rows = b""
+        if fs.get_file_info(csv_path).type != pyarrow.fs.FileType.NotFound:
+            with fs.open_input_stream(csv_path) as f:
+                rows = f.read()
+        with fs.open_output_stream(csv_path) as f:
+            f.write(rows + f"{metrics['epoch']},{metrics['loss']}\n".encode())
+        buffer = io.BytesIO()
+        torch.save(model.state_dict(), buffer)
+        with fs.open_output_stream(f"{root}/model.pt") as f:
+            f.write(buffer.getvalue())
+        return
     os.makedirs(output_dir, exist_ok=True)
     with open(os.path.join(output_dir, "metrics.csv"), "a", newline="") as f:
         csv.writer(f).writerow([metrics["epoch"], metrics["loss"]])
