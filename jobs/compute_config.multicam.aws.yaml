@@ -1,0 +1,23 @@
+# CPU nodes decode and augment, GPU nodes train, and the head node does no work.
+# Register it once:
+#   anyscale compute-config create -f jobs/compute_config.multicam.aws.yaml -n multicam-dev
+# Docs: https://docs.anyscale.com/configuration/compute
+cloud: aws-public-us-west-2
+head_node:
+  instance_type: m5.xlarge         # driver, dashboard and bookkeeping only
+  resources:
+    CPU: 0                         # no tasks or Ray Train workers land on the head
+worker_nodes:
+  - name: cpu-decode
+    instance_type: m5.2xlarge      # 8 vCPU: JPEG decode and augmentation
+    min_nodes: 0
+    max_nodes: 4
+  - name: gpu-train
+    instance_type: g5.xlarge       # 1x A10G
+    min_nodes: 0
+    max_nodes: 4
+  - name: gpu-train-l4
+    instance_type: g6.xlarge       # 1x L4, a fallback when g5 is short
+    min_nodes: 0
+    max_nodes: 4
+enable_cross_zone_scaling: true

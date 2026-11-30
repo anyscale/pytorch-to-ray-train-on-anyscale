@@ -1,0 +1,20 @@
+# Multi-camera + lidar training fed by Ray Data. Submit from the repo root:
+#   anyscale job submit -f jobs/job_05_multicamera.yaml --working-dir . --wait
+# Docs: https://docs.anyscale.com/jobs
+name: ray-data-multicamera
+entrypoint: python src/multicamera_ray_data.py
+working_dir: .
+excludes:
+  - .git
+  - notebooks
+  - data
+  - "**/__pycache__"
+  - "**/.ipynb_checkpoints"
+image_uri: anyscale/image/pytorch-to-ray-train:1
+compute_config: multicam-dev
+env_vars:
+  NUM_WORKERS: "2"
+  NUM_EPOCHS: "3"
+  NUM_ROWS: "4000"
+  RAY_TRAIN_WORKER_GROUP_START_TIMEOUT_S: "1800"
+max_retries: 1
